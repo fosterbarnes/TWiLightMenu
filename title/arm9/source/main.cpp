@@ -14,6 +14,7 @@
 #include "common/cardlaunch.h"
 #include "common/twlmenusettings.h"
 #include "common/fileCopy.h"
+#include "common/forwarderRequest.h"
 #include "common/fatHeader.h"
 #include "common/flashcard.h"
 #include "common/inifile.h"
@@ -49,7 +50,7 @@ bool nandMounted = false;
 
 bool renderScreens = false;
 bool fadeType = false; // false = out, true = in
-bool fadeColor = true; // false = black, true = white
+bool fadeColor = false; // false = black, true = white
 extern bool controlTopBright;
 extern bool controlBottomBright;
 
@@ -120,7 +121,7 @@ void doPause(void)
 
 void loadMainMenu()
 {
-	fadeColor = true;
+	fadeColor = false;
 	controlTopBright = true;
 	controlBottomBright = true;
 	fadeType = false;
@@ -139,7 +140,7 @@ void loadMainMenu()
 
 void loadROMselect(void)
 {
-	fadeColor = true;
+	fadeColor = false;
 	controlTopBright = true;
 	controlBottomBright = true;
 	fadeType = false;
@@ -2186,6 +2187,8 @@ void regionSelect(void) {
 int titleMode(void)
 {
 //---------------------------------------------------------------------------------
+	SetBrightness(0, -31);
+	SetBrightness(1, -31);
 	keysSetRepeat(25, 5);
 
 	*(u32*)0x02FFFDFC = 0; // Reset TWLCFG location
@@ -2954,9 +2957,56 @@ int titleMode(void)
 		ms().saveSettings();
 	}
 
+	char forwarderPath[TWL_FORWARDER_MAX_PATH + 1] = {0};
+	const TwlForwarderStatus forwarderStatus = sys().isRunFromSD()
+		? takeForwarderRequest(TWL_FORWARDER_PATH, forwarderPath) : TWL_FORWARDER_NONE;
+	if (forwarderStatus != TWL_FORWARDER_NONE) {
+		// A rejected request must not fall through into launching the previous game.
+		ms().autorun = false;
+		ms().autostartSlot1 = false;
+		softResetParamsFound = false;
+		*(u32*)0x02000000 &= ~(BIT(3) | BIT(4));
+		*(u32*)0x02000000 |= BIT(2);
+		scanKeys();
+		if (!(keysHeld() & (KEY_B | KEY_SELECT))) {
+			const bool supportedTheme = ms().theme == TWLSettings::EThemeDSi
+				|| ms().theme == TWLSettings::ETheme3DS || ms().theme == TWLSettings::EThemeSaturn
+				|| ms().theme == TWLSettings::EThemeHBL;
+			struct stat info;
+			const char *error = "Invalid forwarder request.";
+			if (forwarderStatus == TWL_FORWARDER_IO_ERROR) {
+				error = "Cannot read or consume forwarder.dat.";
+			} else if (forwarderStatus == TWL_FORWARDER_READY && !supportedTheme) {
+				error = "Forwarders need a DSi-based theme.";
+			} else if (forwarderStatus == TWL_FORWARDER_READY
+				&& (stat(forwarderPath, &info) || !S_ISREG(info.st_mode) || info.st_size < 0x160)) {
+				error = "Forwarder ROM missing or incomplete.";
+			} else if (forwarderStatus == TWL_FORWARDER_READY) {
+				const char *args[] = {"sd:/_nds/TWiLightMenu/dsimenu.srldr", "--forwarder", forwarderPath};
+				runNdsFile(args[0], 3, args, true, true, false, false, true, true,
+					false, -1, sys().commonCache());
+				error = "Unable to load dsimenu.srldr.";
+			}
+			runGraphicIrq();
+			graphicsInit();
+			clearText();
+			printSmall(false, 4, 4, error);
+			printSmall(false, 4, 28, "B: Return to TWiLight Menu++");
+			updateText(false);
+			fadeType = true;
+			do {
+				swiWaitForVBlank();
+				scanKeys();
+			} while (!(keysDown() & KEY_B));
+			fadeType = false;
+			for (int i = 0; i < 25; i++) swiWaitForVBlank();
+			clearText();
+			updateText(false);
+		}
+	}
+
 	if (!softResetParamsFound && !(*(u32*)0x02000000 & BIT(3)) && ms().dsiSplash && ((REG_SCFG_EXT != 0 && !sys().i2cBricked() && ms().consoleModel < 2) ? fifoGetValue32(FIFO_USER_04) != 0x01 : !(*(u32*)0x02000000 & BIT(0)))) {
-		runGraphicIrq();
-		bootSplashInit();
+		// TODO: Show custom startup artwork here; keep loading black without a splash delay.
 		if (REG_SCFG_EXT != 0 && !sys().i2cBricked() && ms().consoleModel < 2) fifoSendValue32(FIFO_USER_04, 10);
 	}
 	*(u32*)0x02000000 |= BIT(0);
@@ -3021,12 +3071,7 @@ int titleMode(void)
 
 	// snprintf(vertext, sizeof(vertext), "Ver %d.%d.%d   ", VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH); // Doesn't work :(
 
-	if (ms().showlogo && !(*(u32*)0x02000000 & BIT(1))) {
-		runGraphicIrq();
-		loadTitleGraphics();
-		twlMenuVideo();
-		snd().fadeOutStream();
-	}
+	// TODO: Replace the black loading placeholder with custom artwork, without a fixed wait.
 	*(u32*)0x02000000 &= ~BIT(1);
 	*(u32*)0x02000000 &= ~BIT(2);
 
@@ -3042,7 +3087,7 @@ int titleMode(void)
 		runGraphicIrq();
 		if (screenmode == 1) {
 			//unloadNds9iAsynch();
-			fadeColor = true;
+			fadeColor = false;
 			controlTopBright = true;
 			controlBottomBright = true;
 			fadeType = false;

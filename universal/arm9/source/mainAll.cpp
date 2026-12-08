@@ -85,8 +85,8 @@ int main(int argc, char **argv) {
 				dsClassicMenu();
 				break;
 			case 3:
-				extern int dsiMenuTheme(void);
-				dsiMenuTheme();
+				extern int dsiMenuTheme(int argc, char **argv);
+				dsiMenuTheme(argc, argv);
 				break;
 			case 4:
 				extern int r4Theme(void);

@@ -22,6 +22,7 @@ enum class FontPalette {
 	overlay = 4,
 	name = 5,
 	dateTime = 6,
+	forwarder = 7,
 };
 
 class FontGraphic {

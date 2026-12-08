@@ -21,11 +21,13 @@
 #include "nand/nandio.h"
 
 #include "graphics/graphics.h"
+#include "forwarderPresentation.h"
 
 #include "common/twlmenusettings.h"
 #include "common/bootstrapsettings.h"
 #include "common/fatHeader.h"
 #include "common/flashcard.h"
+#include "common/forwarderRequest.h"
 #include "common/nds_loader_arm9.h"
 #include "common/nds_bootstrap_loader.h"
 #include "DSpicoLauncher.h"
@@ -73,6 +75,7 @@
 extern bool useTwlCfg;
 
 bool whiteScreen = true;
+ForwarderPresentation forwarderPresentation;
 bool fadeType = false; // false = out, true = in
 bool fadeSpeed = true; // false = slow (for DSi launch effect), true = fast
 bool fadeSleep = false;
@@ -260,6 +263,21 @@ void stop(void) {
 	while (1) {
 		swiWaitForVBlank();
 	}
+}
+
+static void restoreForwarderBrowser() {
+	if (!forwarderPresentation.active) return;
+	// Drop the request arguments: a failed game loader must reload the real browser.
+	const char *menu = sys().isRunFromSD() ? "sd:/_nds/TWiLightMenu/dsimenu.srldr"
+		: "fat:/_nds/TWiLightMenu/dsimenu.srldr";
+	const int err = runNdsFile(menu, 1, &menu, sys().isRunFromSD(), true, false, false,
+		true, true, false, -1, sys().commonCache());
+	char text[64];
+	snprintf(text, sizeof(text), STR_START_FAILED_ERROR.c_str(), err);
+	clearText();
+	printLarge(false, 4, 4, text);
+	updateText(false);
+	stop();
 }
 
 /**
@@ -542,6 +560,7 @@ void SetWidescreen(const char *filename) {
 			remove(wideCheatDataPath);
 			clearText();
 			printLarge(false, 0, ms().theme == TWLSettings::EThemeSaturn ? 24 : 72, resultText, Alignment::center);
+			updateText(false);
 			if (ms().theme != TWLSettings::EThemeSaturn) {
 				fadeType = true; // Fade in from white
 			}
@@ -1087,7 +1106,7 @@ void customSleep() {
 		powerOn(PM_BACKLIGHT_TOP);
 	}
 	powerOn(PM_BACKLIGHT_BOTTOM);
-	if (!ms().macroMode && ms().showPhoto && tc().renderPhoto()) {
+	if (!forwarderPresentation.active && !ms().macroMode && ms().showPhoto && tc().renderPhoto()) {
 		srand(time(NULL));
 		if (loadPhotoList()) {
 			extern bool boxArtLoaded;
@@ -1118,10 +1137,12 @@ void bgOperations(bool waitFrame) {
 		customSleep();
 	}
 	checkSdEject();
-	tex().drawVolumeImageCached();
-	tex().drawBatteryImageCached();
-	drawCurrentTime();
-	drawCurrentDate();
+	if (!forwarderPresentation.active) {
+		tex().drawVolumeImageCached();
+		tex().drawBatteryImageCached();
+		drawCurrentTime();
+		drawCurrentDate();
+	}
 	snd().updateStream();
 	if (waitFrame) {
 		swiWaitForVBlank();
@@ -1248,9 +1269,27 @@ static void launchWithConfig(const CustomLauncher *launcher, const std::string &
 	stop();
 }
 
-int dsiMenuTheme(void) {
+int dsiMenuTheme(int argc, char **argv) {
 	ms().loadSettings();
 	bs().loadSettings();
+	std::string forwarderFilename;
+	if (argc == 3 && strcmp(argv[1], "--forwarder") == 0 && validForwarderPath(argv[2])
+	 && std::find(ms().blockedExtensions.begin(), ms().blockedExtensions.end(), ".nds") == ms().blockedExtensions.end()) {
+		struct stat info;
+		if (stat(argv[2], &info) == 0 && S_ISREG(info.st_mode) && info.st_size >= 0x160) {
+			const std::string target = argv[2];
+			const size_t slash = target.find_last_of('/');
+			ms().secondaryDevice = false;
+			ms().romfolder[false] = target.substr(0, slash + 1);
+			ms().pagenum[false] = 0;
+			ms().cursorPosition[false] = 0;
+			ms().saveCursorPosition[false] = 0;
+			forwarderFilename = target.substr(slash + 1);
+			forwarderPresentation.active = true;
+			SetBrightness(0, -31);
+			SetBrightness(1, -31);
+		}
+	}
 	logInit();
 	if (sdFound() && ms().consoleModel >= 2 && (!isDSiMode() || !sys().arm7SCFGLocked())) {
 		CIniFile lumaConfig("sd:/luma/config.ini");
@@ -1292,6 +1331,7 @@ int dsiMenuTheme(void) {
 	
 	graphicsInit();
 	iconManagerInit();
+	if (forwarderPresentation.active) snd(); // Keep precheck effects, without a music stream.
 
 	keysSetRepeat(10, 2);
 
@@ -1365,7 +1405,7 @@ int dsiMenuTheme(void) {
 		}
 	}
 
-	if (ms().theme == TWLSettings::EThemeSaturn) {
+	if (!forwarderPresentation.active && ms().theme == TWLSettings::EThemeSaturn) {
 		//logPrint("snd().playStartup()\n");
 		logPrint("snd()\n");
 		snd();
@@ -1410,7 +1450,7 @@ int dsiMenuTheme(void) {
 		updateText(false);
 	}
 
-	if (ms().theme != TWLSettings::EThemeSaturn) {
+	if (!forwarderPresentation.active && ms().theme != TWLSettings::EThemeSaturn) {
 		extern void displayNowLoading(void);
 		displayNowLoading();
 
@@ -1441,7 +1481,35 @@ int dsiMenuTheme(void) {
 		chdir(path);
 
 		// Navigates to the file to launch
-		filename = browseForFile(extensionList);
+		if (!forwarderFilename.empty() && !extension(forwarderFilename, extensionList)) {
+			forwarderFilename.clear(); // Keep the browser's blocked-extension policy.
+		}
+		filename = browseForFile(extensionList, forwarderFilename);
+		forwarderFilename.clear();
+		if (forwarderPresentation.active && !applaunch) {
+			// Assets are already allocated. Restore the ordinary browser, including music/photos.
+			forwarderPresentation = {};
+			REG_DISPCNT |= DISPLAY_BG3_ACTIVE;
+			clearText();
+			updateText(false);
+			showProgressIcon = showProgressBar = false;
+			extern bool showdialogbox, dbox_showIcon;
+			showdialogbox = dbox_showIcon = false;
+			controlTopBright = controlBottomBright = true;
+			fadeType = false;
+			whiteScreen = true;
+			if (!ms().macroMode) tex().drawTopBg();
+			tex().resetProfileName();
+			tex().drawProfileName();
+			extern bool reloadDate, reloadTime;
+			reloadDate = reloadTime = true;
+			tex().resetCachedVolumeLevel();
+			tex().resetCachedBatteryLevel();
+			drawCurrentDate();
+			drawCurrentTime();
+			if (!ms().macroMode && ms().showPhoto && tc().renderPhoto()) loadPhotoList();
+			snd().loadStream(true);
+		}
 
 		extensionList.clear();
 
@@ -1882,7 +1950,8 @@ int dsiMenuTheme(void) {
 						pressed = keysDownRepeat();
 						checkSdEject();
 						swiWaitForVBlank();
-					} while (!(pressed & KEY_B));
+					} while (!(pressed & KEY_B) && !(forwarderPresentation.active && (pressed & KEY_SELECT)));
+					restoreForwarderBrowser();
 					fadeType = false;	// Fade to white
 					for (int i = 0; i < 25; i++) {
 						swiWaitForVBlank();
@@ -2031,7 +2100,8 @@ int dsiMenuTheme(void) {
 							pressed = keysDownRepeat();
 							checkSdEject();
 							swiWaitForVBlank();
-						} while (!(pressed & KEY_B));
+						} while (!(pressed & KEY_B) && !(forwarderPresentation.active && (pressed & KEY_SELECT)));
+						restoreForwarderBrowser();
 						fadeType = false;	// Fade to white
 						for (int i = 0; i < 25; i++) {
 							swiWaitForVBlank();
@@ -2235,7 +2305,8 @@ int dsiMenuTheme(void) {
 							pressed = keysDownRepeat();
 							checkSdEject();
 							swiWaitForVBlank();
-						} while (!(pressed & KEY_B));
+						} while (!(pressed & KEY_B) && !(forwarderPresentation.active && (pressed & KEY_SELECT)));
+						restoreForwarderBrowser();
 						fadeType = false;	// Fade to white
 						for (int i = 0; i < 25; i++) {
 							swiWaitForVBlank();
@@ -2373,7 +2444,8 @@ int dsiMenuTheme(void) {
 						pressed = keysDownRepeat();
 						checkSdEject();
 						swiWaitForVBlank();
-					} while (!(pressed & KEY_B));
+					} while (!(pressed & KEY_B) && !(forwarderPresentation.active && (pressed & KEY_SELECT)));
+					restoreForwarderBrowser();
 					fadeType = false;	// Fade to white
 					for (int i = 0; i < 25; i++) {
 						swiWaitForVBlank();

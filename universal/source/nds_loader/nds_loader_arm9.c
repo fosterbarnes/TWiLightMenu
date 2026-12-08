@@ -207,6 +207,7 @@ int runNds (
 	int argSize;
 	const char* argChar;
 
+	const u32 enabledIrqs = REG_IE;
 	irqDisable(IRQ_ALL);
 
 	// Direct CPU access to VRAM bank C
@@ -269,6 +270,7 @@ int runNds (
 	if (dldiPatchNds) {
 		// Patch the loader with a DLDI for the card
 		if (!dldiPatchLoader ()) {
+			irqEnable(enabledIrqs);
 			return 3;
 		}
 	}

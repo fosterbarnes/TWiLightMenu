@@ -25,6 +25,7 @@ extern u16* colorTable;
 extern bool invertedColors;
 extern bool noWhiteFade;
 u16 convertVramColorToGrayscale(u16 val);
+void SetBrightness(u8 screen, s8 bright);
 void runGraphicIrq(void);
 bool screenFadedIn(void);
 bool screenFadedOut(void);

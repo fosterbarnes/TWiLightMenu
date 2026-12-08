@@ -19,6 +19,8 @@
 ------------------------------------------------------------------*/
 
 #include "graphics.h"
+#include "../forwarderPresentation.h"
+#include <algorithm>
 #include <ctime>
 #include <cmath>
 #include <dirent.h>
@@ -242,7 +244,10 @@ bool noWhiteFade = false;
 
 // Ported from PAlib (obsolete)
 void SetBrightness(u8 screen, s8 bright) {
-	if ((invertedColors && bright != 0) || (noWhiteFade && bright > 0)) {
+	if (forwarderPresentation.active) {
+		// This override belongs to this renderer, never to the game's color policy.
+		bright = screen == 0 ? -forwarderPresentation.brightness(fadeType) : -31;
+	} else if ((invertedColors && bright != 0) || (noWhiteFade && bright > 0)) {
 		bright -= bright*2; // Invert brightness to match the inverted colors
 	}
 
@@ -730,6 +735,34 @@ void vBlankHandler() {
 	execQueue();		   // Execute any actions queued during last vblank.
 	execDeferredIconUpdates(); // Update any icons queued during last vblank.
 	loadDeferredIconPalettes();
+	if (forwarderPresentation.active) {
+		// Complete logical fades even when brightness holds an empty screen black.
+		// Existing precheck/progress callers can keep their screenFaded* waits.
+		screenBrightness = fadeType ? 0 : 31;
+		fadeDelay = 0;
+		dboxInFrame = showdialogbox;
+		dboxStopped = showdialogbox;
+		dbox_Ypos = showdialogbox ? 0 : -192;
+		REG_BLDY = 0;
+		glBegin2D();
+		glColor(RGB15(31, 31, 31));
+		glBoxFilled(0, 0, 256, 192, RGB15(0, 0, 0)); // DarkLoading canvas below BG2 text
+		if (forwarderPresentation.textVisible && showProgressIcon) {
+			progressAnimNum = (progressAnimNum + 1) % 8;
+			glSprite(ms().rtl() ? 16 : 224, 152, GL_FLIP_NONE,
+				&tex().progressImage()[progressAnimNum]);
+		}
+		if (forwarderPresentation.textVisible && showProgressBar) {
+			glBoxFilled(19, 157, 211, 162, RGB15(6, 6, 6));
+			glBoxFilled(19, 157, 19 + std::clamp(progressBarLength, 0, 192), 162,
+				RGB15(31, 31, 31));
+		}
+		glEnd2D();
+		GFX_FLUSH = 0;
+		SetBrightness(0, -screenBrightness);
+		SetBrightness(1, -31);
+		return;
+	}
 
 	// Periodic palette repair. This has to sit up here with the other VRAM work:
 	// glColorTableEXT unmaps VRAM E/F/G (texture palettes and main sprite) while it
@@ -891,9 +924,9 @@ void vBlankHandler() {
 	}
 
 	if (controlBottomBright)
-		SetBrightness(0, tc().darkLoading() ? -screenBrightness : screenBrightness);
+		SetBrightness(0, forwarderPresentation.darkLoading(tc().darkLoading()) ? -screenBrightness : screenBrightness);
 	if (controlTopBright && !ms().macroMode)
-		SetBrightness(1, tc().darkLoading() ? -screenBrightness : screenBrightness);
+		SetBrightness(1, forwarderPresentation.darkLoading(tc().darkLoading()) ? -screenBrightness : screenBrightness);
 
 	if (showdialogbox) {
 		// Dialogbox moving into view...
@@ -1586,7 +1619,7 @@ void vBlankHandler() {
 				}
 			}*/
 		if (whiteScreen) {
-			u16 fillColor = tc().darkLoading() ? RGB15(0, 0, 0) : RGB15(31, 31, 31);
+			u16 fillColor = forwarderPresentation.darkLoading(tc().darkLoading()) ? RGB15(0, 0, 0) : RGB15(31, 31, 31);
 			if (colorTable) fillColor = colorTable[fillColor % 0x8000];
 			glBoxFilled(0, 0, 256, 192, fillColor);
 		}
@@ -1603,7 +1636,7 @@ void vBlankHandler() {
 			}
 			extern int getFavoriteColor(void);
 			u16 fillColor = tc().progressBarUserPalette() ? progressBarColors[getFavoriteColor()] : tc().progressBarColor();
-			u16 fillColorBack = tc().darkLoading() ? RGB15(6, 6, 6) : RGB15(23, 23, 23);
+			u16 fillColorBack = forwarderPresentation.darkLoading(tc().darkLoading()) ? RGB15(6, 6, 6) : RGB15(23, 23, 23);
 			if (colorTable) {
 				fillColor = colorTable[fillColor % 0x8000];
 				fillColorBack = colorTable[fillColorBack % 0x8000];
@@ -1645,7 +1678,7 @@ void loadPhoto(const std::string &path);
 void loadBootstrapScreenshot(FILE *file);
 
 bool loadPhotoList() {
-	if (!allowNewPhotoLoad) {
+	if (forwarderPresentation.active || !allowNewPhotoLoad) {
 		return false;
 	}
 
@@ -1918,6 +1951,7 @@ void clearBoxArt() {
 
 void graphicsInit() {
 	logPrint("graphicsInit()\n");
+	if (forwarderPresentation.active) REG_DISPCNT &= ~DISPLAY_BG3_ACTIVE;
 
 	// for (int i = 0; i < 12; i++) {
 	// 	launchDotFrame[i] = 5;
@@ -1982,8 +2016,9 @@ void graphicsInit() {
 	titlewindowXpos[1] = ms().cursorPosition[1] * 5;
 	titlewindowXdest[1] = ms().cursorPosition[1] * 5;
 
-	SetBrightness(0, (ms().theme == TWLSettings::EThemeSaturn || ms().theme == TWLSettings::EThemeHBL) ? -31 : 31);
-	SetBrightness(1, (ms().theme == TWLSettings::EThemeSaturn || ms().theme == TWLSettings::EThemeHBL) && !ms().macroMode ? -31 : 31);
+	const bool darkLoading = forwarderPresentation.darkLoading(tc().darkLoading());
+	SetBrightness(0, darkLoading ? -31 : 31);
+	SetBrightness(1, darkLoading && !ms().macroMode ? -31 : 31);
 
 	// videoSetup() Called here before.
 	// REG_BLDCNT = BLEND_SRC_BG3 | BLEND_FADE_BLACK;

@@ -1,4 +1,6 @@
 #include "fontHandler.h"
+#include "graphics.h"
+#include "../forwarderPresentation.h"
 
 #include <nds/arm9/dldi.h>
 #include <list>
@@ -194,6 +196,8 @@ FontGraphic *getFont(bool large) {
 
 void updateText(bool top) {
 	sassert(!top, "Top screen text must be copied\nmanually.");
+	const bool cleared = shouldClear[top];
+	const bool added = !getTextQueue(top).empty();
 
 	// Clear before redrawing
 	if (shouldClear[top]) {
@@ -206,12 +210,24 @@ void updateText(bool top) {
 	for (auto it = text.begin(); it != text.end(); ++it) {
 		FontGraphic *font = getFont(it->large);
 		if (font)
-			font->print(it->x, it->y, top, it->message, it->align, it->palette);
+			font->print(it->x, it->y, top, it->message, it->align,
+				forwarderPresentation.active ? FontPalette::forwarder : it->palette);
 	}
 	text.clear();
 
 	// Copy buffer to the screen
 	tonccpy(bgGetGfxPtr(top ? 6 : 2), FontGraphic::textBuf[top], 256 * 192);
+	if (forwarderPresentation.active) {
+		// An isolated white palette keeps every existing prompt readable on black.
+		for (int i = 1; i < 4; i++) BG_PALETTE[4 * (int)FontPalette::forwarder + i] = 0x7FFF;
+		forwarderPresentation.publishText(cleared, added);
+		if (added) {
+			extern bool fadeType;
+			fadeType = true;
+			SetBrightness(0, 0);
+			SetBrightness(1, -31);
+		}
+	}
 }
 
 void updateTextImg(u16* img, bool top) {

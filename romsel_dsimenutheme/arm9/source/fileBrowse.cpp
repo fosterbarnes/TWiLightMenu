@@ -1,4 +1,5 @@
 #include "fileBrowse.h"
+#include "forwarderPresentation.h"
 #include <algorithm>
 #include <dirent.h>
 #include <math.h>
@@ -136,6 +137,11 @@ bool shouldersRendered = false;
 bool settingsChanged = false;
 
 static bool musicplaying = false;
+
+static int precheckKeysDown() {
+	const int pressed = keysDown();
+	return forwarderPresentation.active && (pressed & KEY_SELECT) ? KEY_B : pressed;
+}
 bool edgeBumpSoundPlayed = false;
 bool needToPlayStopSound = false;
 bool stopSoundPlayed = false;
@@ -474,6 +480,7 @@ void getDirectoryContents(std::vector<DirEntry> &dirContents, const std::vector<
 bool nowLoadingDisplaying = false;
 
 void displayNowLoading(void) {
+	if (forwarderPresentation.active) return;
 	displayGameIcons = false;
 	fadeType = true; // Fade in from white
 	std::string msg;
@@ -696,6 +703,7 @@ void moveCursor(bool right, const std::vector<DirEntry> dirContents, int maxEntr
 }
 
 void updateBoxArt(void) {
+	if (forwarderPresentation.active) return;
 	if (!boxArtFound) return;
 	showSTARTborder = true;
 	if (ms().theme == TWLSettings::EThemeHBL || ms().macroMode || !ms().showBoxArt || boxArtLoaded) return;
@@ -1792,10 +1800,10 @@ void ramDiskMsg(const char *filename) {
 	int pressed = 0;
 	do {
 		scanKeys();
-		pressed = keysDown();
+		pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
-	} while (!(pressed & KEY_A));
+	} while (!(pressed & KEY_A) && !(forwarderPresentation.active && (pressed & KEY_B)));
 	clearText();
 	updateText(false);
 	if (ms().theme == TWLSettings::EThemeSaturn) {
@@ -1838,7 +1846,7 @@ bool dsiBinariesMissingMsg(const char *filename) {
 	updateText(false);
 	while (1) {
 		scanKeys();
-		int pressed = keysDown();
+		int pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
 		if (pressed & KEY_Y) {
@@ -1971,9 +1979,13 @@ bool donorRomMsg(const char *filename) {
 			pageLoaded = true;
 		}
 		scanKeys();
-		pressed = keysDown();
+		pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
+		if (forwarderPresentation.active && (pressed & KEY_B)) {
+			proceedToLaunch = false;
+			break;
+		}
 		if ((pressed & KEY_LEFT) && msgPage != 0) {
 			snd().playSelect();
 			msgPage = 0;
@@ -2082,7 +2094,7 @@ bool checkForCompatibleGame(const char *filename) {
 	updateText(false);
 	while (1) {
 		scanKeys();
-		int pressed = keysDown();
+		int pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
 		if (pressed & KEY_A) {
@@ -2216,9 +2228,13 @@ bool dsiWareInDSModeMsg(std::string filename) {
 			pageLoaded = true;
 		}
 		scanKeys();
-		int pressed = keysDown();
+		int pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
+		if (forwarderPresentation.active && (pressed & KEY_B)) {
+			proceedToLaunch = false;
+			break;
+		}
 		if ((pressed & KEY_LEFT) && msgPage != 0) {
 			snd().playSelect();
 			msgPage = 0;
@@ -2480,7 +2496,7 @@ bool dsiWareRAMLimitMsg(std::string filename) {
 	if (msgId >= 10) {
 		while (1) {
 			scanKeys();
-			int pressed = keysDown();
+			int pressed = precheckKeysDown();
 			updateBoxArt();
 			bgOperations(true);
 			if ((pressed & KEY_A) || (pressed & KEY_B)) {
@@ -2492,7 +2508,7 @@ bool dsiWareRAMLimitMsg(std::string filename) {
 	} else {
 		while (1) {
 			scanKeys();
-			int pressed = keysDown();
+			int pressed = precheckKeysDown();
 			updateBoxArt();
 			bgOperations(true);
 			if (pressed & KEY_A) {
@@ -2612,11 +2628,11 @@ bool cannotLaunchMsg(const char *filename, bool gbaBiosMissing = false) {
 	int pressed = 0;
 	while (1) {
 		scanKeys();
-		pressed = keysDown();
+		pressed = precheckKeysDown();
 		updateBoxArt();
 		bgOperations(true);
 
-		if (pressed & KEY_A) {
+		if ((pressed & KEY_A) || (forwarderPresentation.active && (pressed & KEY_B))) {
 			break;
 		}
 		if ((pressed & KEY_Y) && bnrRomType[CURPOS] == 0 && !isNdz[CURPOS] && !isDSiWare[CURPOS] && gameTid[CURPOS][0] == 'D') {
@@ -2872,7 +2888,7 @@ void getFileInfo(SwitchState scrn, vector<vector<DirEntry>> dirContents, bool re
 					isHomebrew[i] = 0;
 				}
 
-				if (dsiFeatures() && !ms().macroMode && ms().showBoxArt == 2 && ms().theme != TWLSettings::EThemeHBL) {
+				if (!forwarderPresentation.active && dsiFeatures() && !ms().macroMode && ms().showBoxArt == 2 && ms().theme != TWLSettings::EThemeHBL) {
 					snprintf(boxArtPath, sizeof(boxArtPath), "%s:/_nds/TWiLightMenu/boxart/%s.bmp",
 							 sys().isRunFromSD() ? "sd" : "fat",
 							 dirContents[scrn][i + PAGENUM * 40].name.c_str());
@@ -2910,7 +2926,7 @@ void getFileInfo(SwitchState scrn, vector<vector<DirEntry>> dirContents, bool re
 		progressBarLength = 0;
 		if (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) fadeType = false; // Fade to white
 	}
-	refreshGridIcons(scrn, dirContents, CURPOS, true);
+	refreshGridIcons(scrn, dirContents, CURPOS, !forwarderPresentation.active);
 }
 
 // ---- Move mode: the keypad gesture (KEY_UP) and the stylus drag share all of this ----
@@ -3340,7 +3356,8 @@ bool setDefaultDirectory(std::string_view directory_path)
 	return true;
 }
 
-std::string browseForFile(const std::vector<std::string_view> extensionList) {
+std::string browseForFile(const std::vector<std::string_view> extensionList,
+	const std::string &autoLaunchName) {
 	displayNowLoading();
 	gameOrderIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/gameorder.ini";
 	recentlyPlayedIniPath = std::string(sys().isRunFromSD() ? "sd" : "fat") + ":/_nds/TWiLightMenu/extras/recentlyplayed.ini";
@@ -3353,7 +3370,21 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 	SwitchState scrn(3);
 	vector<vector<DirEntry>> dirContents(scrn.SIZE);
 
-	getDirectoryContents(dirContents[scrn], extensionList);
+	bool autoLaunch = !autoLaunchName.empty();
+	if (autoLaunch) {
+		// Load the requested entry normally, then use the same prechecks as an A press.
+		dirInfoIniFound = false;
+		backFound = false;
+		fileStartPos = 0;
+		file_count = 1;
+		PAGENUM = CURPOS = 0;
+		titleboxXpos[ms().secondaryDevice] = titleboxXdest[ms().secondaryDevice] = 0;
+		titlewindowXpos[ms().secondaryDevice] = titlewindowXdest[ms().secondaryDevice] = 0;
+		dirContents[scrn].emplace_back(autoLaunchName, false, 0, false);
+		recalculateBoxesCount();
+	} else {
+		getDirectoryContents(dirContents[scrn], extensionList);
+	}
 	
 	if (CURPOS > last_used_box)
 	{
@@ -3369,12 +3400,12 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 		getFileInfo(scrn, dirContents, true);
 		if (!vramSafeToUnmap()) swiWaitForVBlank(); // unmaps VRAM E/F/G while it copies
 			reloadIconPalettes();
-		if (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) {
+		if (!forwarderPresentation.active && ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL) {
 			while (!screenFadedOut()) { swiWaitForVBlank(); }
 		}
 		nowLoadingDisplaying = false;
 		whiteScreen = false;
-		if (!musicplaying && ms().theme == TWLSettings::EThemeDSi) {
+		if (!forwarderPresentation.active && !musicplaying && ms().theme == TWLSettings::EThemeDSi) {
 			fadeSpeed = false; // Slow fade speed
 			fadeType = true; // Fade in from white
 			for (int i = 0; i < 20; i++) {
@@ -3383,17 +3414,17 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 			if (!dropDown) {
 				dropDown = true;
 			}
-		} else {
+		} else if (!forwarderPresentation.active) {
 			fadeType = true; // Fade in from white
 			for (int i = 0; i < 5; i++) {
 				bgOperations(true);
 			}
 		}
-		displayGameIcons = true;
+		displayGameIcons = !forwarderPresentation.active;
 		clearText(false);
 		updateText(false);
 
-		if (!musicplaying && ms().theme != TWLSettings::EThemeSaturn) {
+		if (!forwarderPresentation.active && !musicplaying && ms().theme != TWLSettings::EThemeSaturn) {
 			if (ms().dsiMusic != 0) {
 				if (ms().dsiMusic == 4 || (ms().dsiMusic == 3 && tc().playStartupJingle())) {
 					//logPrint("snd().playStartup()\n");
@@ -3424,7 +3455,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 		bool hasAP = false;
 
 		while (1) {
-			if (!stopSoundPlayed) {
+			if (!autoLaunch && !stopSoundPlayed) {
 				if (ms().theme == TWLSettings::EThemeDSi &&
 					 CURPOS + PAGENUM * 40 <= ((int)dirContents[scrn].size() - 1)) {
 					needToPlayStopSound = true;
@@ -3432,7 +3463,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 				stopSoundPlayed = true;
 			}
 
-			if (!shouldersRendered) {
+			if (!autoLaunch && !shouldersRendered) {
 				showLshoulder = (PAGENUM != 0);
 				showRshoulder = (file_count > 40 + PAGENUM * 40);
 				if (ms().theme != TWLSettings::EThemeHBL) {
@@ -3446,6 +3477,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 			// Power saving loop. Only poll the keys once per frame and sleep the CPU if there is nothing
 			// else to do
 			do {
+				if (autoLaunch) break; // No browser polling/drawing before requested prechecks.
 				scanKeys();
 				pressed = keysDown();
 				held = keysDownRepeat();
@@ -3537,6 +3569,15 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 					break;
 				}*/
 			} while (!held);
+
+			const bool forwarderLaunch = autoLaunch;
+			if (forwarderLaunch) {
+				autoLaunch = false;
+				scanKeys();
+				if (keysHeld() & (KEY_B | KEY_SELECT)) return "null";
+				pressed = held = 0;
+				gameTapped = true;
+			}
 
 			buttonArrowTouched[0] = ((keysHeld() & KEY_TOUCH) && touch.py > 171 && touch.px < 19);
 			buttonArrowTouched[1] = ((keysHeld() & KEY_TOUCH) && touch.py > 171 && touch.px > 236);
@@ -4145,7 +4186,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 						pressed = 0;
 						while (1) {
 							scanKeys();
-							pressed = keysDown();
+							pressed = precheckKeysDown();
 							updateBoxArt();
 							bgOperations(true);
 							if (pressed & KEY_A) {
@@ -4220,7 +4261,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 						pressed = 0;
 						while (1) {
 							scanKeys();
-							pressed = keysDown();
+							pressed = precheckKeysDown();
 							updateBoxArt();
 							bgOperations(true);
 							if (pressed & KEY_A) {
@@ -4264,11 +4305,17 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 					}
 
 					if (proceedToLaunch) {
-						snd().playLaunch();
+						if (forwarderPresentation.active) {
+							clearText();
+							updateText(false);
+							fadeType = false;
+							fadeSpeed = true;
+						}
+						if (!forwarderPresentation.active) snd().playLaunch();
 						controlTopBright = true;
 						applaunch = true;
 
-						if (ms().theme == TWLSettings::EThemeDSi) {
+						if (!forwarderPresentation.active && ms().theme == TWLSettings::EThemeDSi) {
 							applaunchprep = true;
 							currentBg = 0;
 							showSTARTborder = false;
@@ -4277,10 +4324,10 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 
 							fadeSpeed = false; // Slow fade speed
 						}
-						if (ms().theme == TWLSettings::EThemeHBL) {
+						if (!forwarderPresentation.active && ms().theme == TWLSettings::EThemeHBL) {
 							currentBg = 0;
 							snd().fadeOutStream();
-						} else if (ms().theme != TWLSettings::EThemeSaturn) {
+						} else if (!forwarderPresentation.active && ms().theme != TWLSettings::EThemeSaturn) {
 							fadeType = false;		  // Fade to white
 							snd().fadeOutStream();
 
@@ -4289,29 +4336,30 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 						}
 
 						if (ms().updateRecentlyPlayedList) {
-							while (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL && !screenFadedOut()) {
-								swiWaitForVBlank();
-							}
-							clearText();
-							printLarge(false, 0, (ms().theme == TWLSettings::EThemeSaturn ? 72 : 88), STR_NOW_SAVING, Alignment::center);
-							updateText(false);
-							if (ms().theme == TWLSettings::EThemeHBL) {
-								displayGameIcons = false;
-								showProgressIcon = true;
-							} else if (ms().theme != TWLSettings::EThemeSaturn) {
-								fadeSpeed = true; // Fast fading
-								whiteScreen = true;
-								tex().clearTopScreen();
-								fadeType = true; // Fade in from white
-								for (int i = 0; i < 25; i++) {
+							if (!forwarderPresentation.active) {
+								while (ms().theme != TWLSettings::EThemeSaturn && ms().theme != TWLSettings::EThemeHBL && !screenFadedOut()) {
 									swiWaitForVBlank();
 								}
-								showProgressIcon = true;
+								clearText();
+								printLarge(false, 0, (ms().theme == TWLSettings::EThemeSaturn ? 72 : 88), STR_NOW_SAVING, Alignment::center);
+								updateText(false);
+								if (ms().theme == TWLSettings::EThemeHBL) {
+									displayGameIcons = false;
+									showProgressIcon = true;
+								} else if (ms().theme != TWLSettings::EThemeSaturn) {
+									fadeSpeed = true; // Fast fading
+									whiteScreen = true;
+									tex().clearTopScreen();
+									fadeType = true; // Fade in from white
+									for (int i = 0; i < 25; i++) {
+										swiWaitForVBlank();
+									}
+									showProgressIcon = true;
+								}
+
+								printSmall(false, 0, 20, STR_IF_CRASH_DISABLE_RECENT, Alignment::center);
+								updateText(false);
 							}
-
-							printSmall(false, 0, 20, STR_IF_CRASH_DISABLE_RECENT, Alignment::center);
-							updateText(false);
-
 							if (!dsiFeatures()) {
 								// Free some RAM space to avoid possible memory leaks
 								snd().unloadStream();
@@ -4347,9 +4395,9 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 								ms().saveCursorPosition[ms().secondaryDevice] = fileStartPos;
 							}
 
-							if (ms().theme == TWLSettings::EThemeHBL) {
+							if (!forwarderPresentation.active && ms().theme == TWLSettings::EThemeHBL) {
 								displayGameIcons = true;
-							} else if (ms().theme != TWLSettings::EThemeSaturn) {
+							} else if (!forwarderPresentation.active && ms().theme != TWLSettings::EThemeSaturn) {
 								showProgressIcon = false;
 								fadeType = false;	   // Fade to white
 							}
@@ -4360,6 +4408,7 @@ std::string browseForFile(const std::vector<std::string_view> extensionList) {
 					}
 				}
 			}
+			if (forwarderLaunch) return "null"; // Cancel/error restores the full browser.
 			gameTapped = false;
 
 			if (ms().theme == TWLSettings::ETheme3DS) {

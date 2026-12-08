@@ -32,6 +32,7 @@
 
 bool extension(const std::string_view filename, const std::vector<std::string_view> extensions);
 
-std::string browseForFile(const std::vector<std::string_view> extensionList);
+std::string browseForFile(const std::vector<std::string_view> extensionList,
+	const std::string &autoLaunchName = "");
 
 #endif //FILE_BROWSE_H

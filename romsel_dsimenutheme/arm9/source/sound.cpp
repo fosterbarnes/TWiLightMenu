@@ -495,6 +495,7 @@ void SoundControl::unloadStream() {
 }
 
 void SoundControl::fadeOutStream() {
+	if (!stream_source || !stream_is_playing) return;
 	//fade_out = true; // Bugged
 	fifoSendValue32(FIFO_USER_01, 1); // Fade out on ARM7 side
 }
